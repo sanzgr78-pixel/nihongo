@@ -260,4 +260,6 @@ details summary { cursor: pointer; color: var(--ai); font-weight: 600; margin: 8
 .shadow-panel .sh-head { display: flex; justify-content: space-between; align-items: center; }
 .shadow-panel .sh-jp { font-size: 1.5rem; margin: 8px 0 4px; }
 .shadow-panel .row-btns { justify-content: flex-end; }
+.shadow-panel .sh-dict { display: flex; gap: 8px; margin-top: 10px; }
+.shadow-panel .sh-dict .type-in { flex: 1; min-width: 0; font-size: 1rem; }
 @media (prefers-reduced-motion: reduce) { .shadow-panel { transition: none; } }
