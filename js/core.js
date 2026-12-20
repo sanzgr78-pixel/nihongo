@@ -306,16 +306,29 @@ const TTS = window.TTS = {
   canListen() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
   /* Hay que llamarlo directamente desde un toque del usuario: Safari (iPad/iPhone) no deja usar el micrófono de otra forma. */
   listen(cb) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return cb(null, 'no');
-    try { speechSynthesis.cancel(); } catch (e) { }
-    let done = false; const fin = (alts, err) => { if (done) return; done = true; clearTimeout(t); cb(alts, err); };
-    const r = new SR(); r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 3; r.continuous = false;
-    r.onresult = e => { const alts = [...e.results[0]].map(a => a.transcript).filter(Boolean); fin(alts.length ? alts : null, alts.length ? null : 'no-speech'); };
-    r.onerror = e => fin(null, e.error || 'error');
-    r.onend = () => fin(null, 'no-speech');
-    const t = setTimeout(() => { try { r.stop(); } catch (e) { } }, 8000); // Safari a veces no termina solo
-    try { r.start(); } catch (e) { fin(null, 'not-allowed'); }
-    return r;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) { cb(null, 'no'); return null; }
+    /* En iPad la grabación se corta («aborted») si la voz aún suena: se para y se espera un instante.
+       Si aun así se corta nada más empezar (p. ej. al aceptar el permiso), se reintenta una vez. */
+    let busy = false; try { busy = speechSynthesis.speaking || speechSynthesis.pending; speechSynthesis.cancel(); } catch (e) { }
+    let done = false, cancelled = false, r = null, t = null, retried = false;
+    const fin = (alts, err) => { if (done) return; done = true; clearTimeout(t); cb(alts, err); };
+    const go = () => {
+      if (done || cancelled) return;
+      const startedAt = Date.now(), rec = r = new SR();
+      rec.lang = 'ja-JP'; rec.interimResults = false; rec.maxAlternatives = 3; rec.continuous = false;
+      rec.onresult = e => { const alts = [...e.results[0]].map(a => a.transcript).filter(Boolean); fin(alts.length ? alts : null, alts.length ? null : 'no-speech'); };
+      rec.onerror = e => {
+        if (rec !== r) return;
+        const err = e.error || 'error';
+        if (err === 'aborted' && !cancelled && !retried && Date.now() - startedAt < 2500) { retried = true; r = null; setTimeout(go, 400); return; }
+        fin(null, err);
+      };
+      rec.onend = () => { if (rec === r) fin(null, 'no-speech'); };
+      clearTimeout(t); t = setTimeout(() => { try { rec.stop(); } catch (e) { } }, 8000); // Safari a veces no termina solo
+      try { rec.start(); } catch (e) { fin(null, 'not-allowed'); }
+    };
+    if (busy) setTimeout(go, 350); else go();
+    return { abort() { cancelled = true; clearTimeout(t); try { r && r.abort(); } catch (e) { } } };
   },
   /* Explicación en español de cada error del reconocimiento de voz */
   listenError(err) {
@@ -324,6 +337,7 @@ const TTS = window.TTS = {
     switch (err) {
       case 'no-speech': return 'No te he oído. Pulsa «Grabar», espera un instante y habla cerca del micrófono.';
       case 'audio-capture': return 'No se encuentra ningún micrófono en este dispositivo.';
+      case 'aborted': return ios ? 'El iPad ha cortado la grabación. Espera a que termine el audio y pulsa «Grabar» otra vez. Si se repite: cierra otras apps que usen el micrófono (llamadas, grabadora, Siri) y comprueba que «Activar dictado» está encendido en Ajustes → General → Teclado.' : 'Se ha cortado la grabación. Pulsa «Grabar» otra vez.';
       case 'network': return 'El reconocimiento de voz necesita conexión a internet.';
       case 'language-not-supported': return ios ? 'El dictado en japonés no está activado. En el iPad: Ajustes → General → Teclado → Teclados → Añadir teclado → Japonés, y deja activado «Activar dictado».' : 'Este navegador no reconoce voz en japonés.';
       case 'not-allowed': case 'service-not-allowed':
