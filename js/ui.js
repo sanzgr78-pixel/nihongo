@@ -113,6 +113,12 @@ const UI = window.UI = {
     (map[p] || V.home)();
   },
   go(h) { if (location.hash === h) UI.route(); else location.hash = h; },
+  /* Mantiene el panel de repetición por encima del teclado del iPad */
+  shadowFit() {
+    const vv = window.visualViewport; if (!vv || UI._shFit) return; UI._shFit = true;
+    const fit = () => { const p = $('#shadow'); if (!p) return; const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop); p.style.bottom = (16 + kb) + 'px'; };
+    vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+  },
   isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
   /* Compara lo dicho (o dictado) con la frase modelo y lo muestra en el panel de repetición */
   shadowScore(x, alts) {
@@ -679,18 +685,26 @@ const A = {
     let p = $('#shadow');
     if (!p) { p = document.createElement('div'); p.id = 'shadow'; p.className = 'shadow-panel'; document.body.appendChild(p); }
     p.dataset.x = x;
+    /* En iPad el reconocimiento de voz de la web falla: se usa el dictado del teclado (el cuadro se abre ya enfocado) */
+    const ios = UI.isIOS();
+    p.classList.toggle('ios', ios);
     p.innerHTML = `<div class="sh-head"><b>🎤 Repite en voz alta</b><button class="icon-btn" data-a="shadowClose" aria-label="Cerrar">✕</button></div>
       <div class="sh-jp jp">${rubyHTML(x)}</div>
-      <p class="muted sm" id="sh-msg">Escucha el modelo y luego pulsa «Grabar» y repite la frase.</p>
-      <div class="row-btns"><button class="btn ghost" data-a="shadowPlay">🔊 Escuchar</button><button class="btn primary" data-a="shadowRec" id="sh-rec">🎙 Grabar</button></div>
-      <div class="sh-dict"><input id="sh-in" class="type-in" lang="ja" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…o toca aquí y dicta con el 🎤 del teclado"><button class="btn" data-a="shadowCheck">Comprobar</button></div>`;
+      <p class="muted sm" id="sh-msg">${ios ? 'Pulsa el 🎤 del teclado y di la frase. Se comprueba sola al terminar.' : 'Escucha el modelo y luego pulsa «Grabar» y repite la frase.'}</p>
+      ${ios ? '' : `<div class="row-btns"><button class="btn ghost" data-a="shadowPlay">🔊 Escuchar</button><button class="btn primary" data-a="shadowRec" id="sh-rec">🎙 Grabar</button></div>`}
+      <div class="sh-dict"><input id="sh-in" class="type-in" lang="ja" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="${ios ? 'Dicta aquí con el 🎤 del teclado' : '…o escribe / dicta aquí'}">${ios ? '<button class="btn ghost" data-a="shadowPlay" aria-label="Escuchar el modelo">🔊</button>' : ''}<button class="btn" data-a="shadowCheck">Comprobar</button></div>`;
     p.classList.add('open');
-    /* En iPad, si la voz suena justo antes de grabar, el micrófono puede captar silencio: allí solo suena al pulsar «Escuchar» */
-    if (!UI.isIOS()) TTS.speak(x);
+    const inp = $('#sh-in');
+    /* Comprobación automática cuando el dictado deja de escribir; Intro también comprueba */
+    inp.addEventListener('input', () => { clearTimeout(UI._shT); if (inp.value.trim()) UI._shT = setTimeout(A.shadowCheck, 1300); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(UI._shT); A.shadowCheck(); } });
+    /* Los botones del panel no quitan el foco al cuadro (así el teclado no se cierra) */
+    p.querySelectorAll('button:not([data-a="shadowClose"])').forEach(b => b.addEventListener('pointerdown', e => e.preventDefault()));
+    if (ios) { inp.focus(); UI.shadowFit(); } else TTS.speak(x);
   },
   shadowCheck: () => { const p = $('#shadow'), v = ($('#sh-in') || {}).value || ''; if (!p) return; if (!v.trim()) { const m = $('#sh-msg'); m.className = 'sm bad'; m.textContent = 'Escribe o dicta la frase en el cuadro.'; return; } UI.shadowScore(p.dataset.x, [v.trim()]); },
   shadowPlay: () => { const p = $('#shadow'); if (p) TTS.speak(p.dataset.x); },
-  shadowClose: () => { const p = $('#shadow'); if (p) { p.classList.remove('open'); try { UI._rec && UI._rec.abort(); } catch (e) { } } },
+  shadowClose: () => { const p = $('#shadow'); if (p) { clearTimeout(UI._shT); const i = $('#sh-in'); if (i) i.blur(); p.classList.remove('open'); try { UI._rec && UI._rec.abort(); } catch (e) { } } },
   shadowRec: () => {
     const p = $('#shadow'); if (!p) return; const x = p.dataset.x, msg = $('#sh-msg'), btn = $('#sh-rec');
     btn.disabled = true; btn.textContent = '● Escuchando…'; msg.className = 'sm'; msg.textContent = 'Habla ahora…';
