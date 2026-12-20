@@ -304,11 +304,34 @@ const TTS = window.TTS = {
     if (!this.voices.length && !this._warned) { this._warned = true; UI.toast('No se encontró una voz japonesa instalada: el audio puede no sonar. Consulta Ajustes › Audio.'); }
   },
   canListen() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+  /* Hay que llamarlo directamente desde un toque del usuario: Safari (iPad/iPhone) no deja usar el micrófono de otra forma. */
   listen(cb) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return cb(null, 'no');
-    const r = new SR(); r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 3;
-    r.onresult = e => cb([...e.results[0]].map(a => a.transcript));
-    r.onerror = e => cb(null, e.error); r.start(); return r;
+    try { speechSynthesis.cancel(); } catch (e) { }
+    let done = false; const fin = (alts, err) => { if (done) return; done = true; clearTimeout(t); cb(alts, err); };
+    const r = new SR(); r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 3; r.continuous = false;
+    r.onresult = e => { const alts = [...e.results[0]].map(a => a.transcript).filter(Boolean); fin(alts.length ? alts : null, alts.length ? null : 'no-speech'); };
+    r.onerror = e => fin(null, e.error || 'error');
+    r.onend = () => fin(null, 'no-speech');
+    const t = setTimeout(() => { try { r.stop(); } catch (e) { } }, 8000); // Safari a veces no termina solo
+    try { r.start(); } catch (e) { fin(null, 'not-allowed'); }
+    return r;
+  },
+  /* Explicación en español de cada error del reconocimiento de voz */
+  listenError(err) {
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    switch (err) {
+      case 'no-speech': return 'No te he oído. Pulsa «Grabar», espera un instante y habla cerca del micrófono.';
+      case 'audio-capture': return 'No se encuentra ningún micrófono en este dispositivo.';
+      case 'network': return 'El reconocimiento de voz necesita conexión a internet.';
+      case 'language-not-supported': return ios ? 'El dictado en japonés no está activado. En el iPad: Ajustes → General → Teclado → Teclados → Añadir teclado → Japonés, y deja activado «Activar dictado».' : 'Este navegador no reconoce voz en japonés.';
+      case 'not-allowed': case 'service-not-allowed':
+        if (ios) return 'El iPad no permite usar el micrófono aquí. Revisa: 1) Ajustes → General → Teclado → «Activar dictado» encendido; 2) Ajustes → Apps → Safari → Micrófono → «Preguntar» o «Permitir»; 3) cuando Safari pregunte, pulsa «Permitir»' + (standalone ? '; 4) abierta desde la pantalla de inicio puede fallar: prueba desde Safari.' : '.');
+        return 'El navegador no tiene permiso para usar el micrófono. Pulsa el icono del candado junto a la dirección y permite el micrófono.';
+      case 'no': return 'Este navegador no tiene reconocimiento de voz. Prueba con Safari (iPad) o Chrome (PC y Android).';
+      default: return 'No se pudo usar el micrófono (' + err + ').';
+    }
   }
 };
 /* Similitud entre lo dicho y lo esperado (sobre kana) */

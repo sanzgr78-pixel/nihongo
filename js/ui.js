@@ -105,6 +105,7 @@ const UI = window.UI = {
   /* ------------ Router ------------ */
   route() {
     if (UI.sessionActive && !UI._leaving) { UI.sessionActive = null; }
+    if ($("#shadow")) A.shadowClose();
     const h = location.hash.replace(/^#\/?/, '') || 'inicio'; const [p, a, b] = h.split('/').map(decodeURIComponent);
     UI.nav(); UI.updateChips(); $('#sidebar').classList.remove('open'); window.scrollTo(0, 0);
     const V = Views;
@@ -665,10 +666,28 @@ const A = {
   lockedMsg: () => UI.toast('🔒 Completa la lección anterior (o aprueba la unidad anterior) para desbloquearla.'),
   lessonRead: id => { const s = UI.ls(id); if (!s.read) { s.read = true; S.addXP(10, 'teoría'); } S.save(); UI.go('#/practicar/' + id); },
   playDialog: id => { const l = JP.lessons[id]; let i = 0; const nx = () => { if (i < l.dlg.length) TTS.speak(l.dlg[i++][1], false, () => setTimeout(nx, 400)); }; nx(); },
+  /* Repetición en voz alta: 1) escuchas el modelo, 2) pulsas «Grabar» (el toque es obligatorio en iPad), 3) ves el parecido */
   shadow: x => {
-    TTS.speak(x, false, () => {
-      UI.toast('🎤 Ahora repite en voz alta…');
-      TTS.listen((alts, err) => { if (!alts) return UI.toast('No se pudo usar el micrófono (' + esc(err || '') + ').'); const best = Math.max(...alts.map(a => similarity(a, kanaOf(x)) || similarity(a, plainJP(x)))); UI.toast(`Entendido: «${esc(alts[0])}» · parecido ${Math.round(best * 100)}% ${best > 0.8 ? '✓ ¡Muy bien!' : best > 0.5 ? '· casi' : '· inténtalo de nuevo'}`, 5000); });
+    let p = $('#shadow');
+    if (!p) { p = document.createElement('div'); p.id = 'shadow'; p.className = 'shadow-panel'; document.body.appendChild(p); }
+    p.dataset.x = x;
+    p.innerHTML = `<div class="sh-head"><b>🎤 Repite en voz alta</b><button class="icon-btn" data-a="shadowClose" aria-label="Cerrar">✕</button></div>
+      <div class="sh-jp jp">${rubyHTML(x)}</div>
+      <p class="muted sm" id="sh-msg">Escucha el modelo y luego pulsa «Grabar» y repite la frase.</p>
+      <div class="row-btns"><button class="btn ghost" data-a="shadowPlay">🔊 Escuchar</button><button class="btn primary" data-a="shadowRec" id="sh-rec">🎙 Grabar</button></div>`;
+    p.classList.add('open'); TTS.speak(x);
+  },
+  shadowPlay: () => { const p = $('#shadow'); if (p) TTS.speak(p.dataset.x); },
+  shadowClose: () => { const p = $('#shadow'); if (p) { p.classList.remove('open'); try { UI._rec && UI._rec.abort(); } catch (e) { } } },
+  shadowRec: () => {
+    const p = $('#shadow'); if (!p) return; const x = p.dataset.x, msg = $('#sh-msg'), btn = $('#sh-rec');
+    btn.disabled = true; btn.textContent = '● Escuchando…'; msg.className = 'sm'; msg.textContent = 'Habla ahora…';
+    UI._rec = TTS.listen((alts, err) => {
+      btn.disabled = false; btn.textContent = '🎙 Grabar otra vez'; UI._rec = null;
+      if (!alts) { msg.className = 'sm bad'; msg.textContent = TTS.listenError(err); return; }
+      const best = Math.max(...alts.map(a => Math.max(similarity(a, kanaOf(x)), similarity(a, plainJP(x)))));
+      msg.className = 'sm ' + (best > 0.8 ? 'good' : best > 0.5 ? '' : 'bad');
+      msg.textContent = `He entendido: «${alts[0]}» · parecido ${Math.round(best * 100)} % ${best > 0.8 ? '✓ ¡Muy bien!' : best > 0.5 ? '· casi, otra vez' : '· inténtalo de nuevo'}`;
     });
   },
   kanaDetail: k => Views.kanaDetail(k), closeModal: () => { $('#modal').classList.remove('open'); $('#modal').innerHTML = ''; if (location.hash.startsWith('#/kana')) UI.route(); },
