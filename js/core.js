@@ -310,20 +310,28 @@ const TTS = window.TTS = {
     /* En iPad la grabación se corta («aborted») si la voz aún suena: se para y se espera un instante.
        Si aun así se corta nada más empezar (p. ej. al aceptar el permiso), se reintenta una vez. */
     let busy = false; try { busy = speechSynthesis.speaking || speechSynthesis.pending; speechSynthesis.cancel(); } catch (e) { }
-    let done = false, cancelled = false, r = null, t = null, retried = false;
+    let done = false, cancelled = false, r = null, t = null, retried = false, heard = null;
     const fin = (alts, err) => { if (done) return; done = true; clearTimeout(t); cb(alts, err); };
     const go = () => {
       if (done || cancelled) return;
       const startedAt = Date.now(), rec = r = new SR();
-      rec.lang = 'ja-JP'; rec.interimResults = false; rec.maxAlternatives = 3; rec.continuous = false;
-      rec.onresult = e => { const alts = [...e.results[0]].map(a => a.transcript).filter(Boolean); fin(alts.length ? alts : null, alts.length ? null : 'no-speech'); };
+      /* Safari (iPad) a menudo solo entrega resultados parciales y termina sin «final»: se guardan y se usan al terminar */
+      rec.lang = 'ja-JP'; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+      rec.onresult = e => {
+        if (rec !== r) return;
+        let txt = '', fin_ = false, alts = [];
+        for (let i = 0; i < e.results.length; i++) { const res = e.results[i]; txt += (res[0] && res[0].transcript) || ''; if (res.isFinal) fin_ = true; }
+        if (e.results.length === 1) alts = [...e.results[0]].map(a => a.transcript).filter(Boolean); else if (txt) alts = [txt];
+        if (alts.length) heard = alts;
+        if (fin_ && heard) fin(heard, null);
+      };
       rec.onerror = e => {
         if (rec !== r) return;
         const err = e.error || 'error';
         if (err === 'aborted' && !cancelled && !retried && Date.now() - startedAt < 2500) { retried = true; r = null; setTimeout(go, 400); return; }
         fin(null, err);
       };
-      rec.onend = () => { if (rec === r) fin(null, 'no-speech'); };
+      rec.onend = () => { if (rec === r) fin(heard, heard ? null : 'no-speech'); };
       clearTimeout(t); t = setTimeout(() => { try { rec.stop(); } catch (e) { } }, 8000); // Safari a veces no termina solo
       try { rec.start(); } catch (e) { fin(null, 'not-allowed'); }
     };
@@ -335,7 +343,7 @@ const TTS = window.TTS = {
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     switch (err) {
-      case 'no-speech': return 'No te he oído. Pulsa «Grabar», espera un instante y habla cerca del micrófono.';
+      case 'no-speech': return ios ? 'No te he oído. Pulsa «Grabar» y empieza a hablar enseguida, cerca del iPad. Si sigue sin oírte, usa el cuadro de abajo: tócalo y dicta con el 🎤 del teclado japonés.' : 'No te he oído. Pulsa «Grabar», espera un instante y habla cerca del micrófono.';
       case 'audio-capture': return 'No se encuentra ningún micrófono en este dispositivo.';
       case 'aborted': return ios ? 'El iPad ha cortado la grabación. Espera a que termine el audio y pulsa «Grabar» otra vez. Si se repite: cierra otras apps que usen el micrófono (llamadas, grabadora, Siri) y comprueba que «Activar dictado» está encendido en Ajustes → General → Teclado.' : 'Se ha cortado la grabación. Pulsa «Grabar» otra vez.';
       case 'network': return 'El reconocimiento de voz necesita conexión a internet.';

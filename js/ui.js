@@ -113,6 +113,14 @@ const UI = window.UI = {
     (map[p] || V.home)();
   },
   go(h) { if (location.hash === h) UI.route(); else location.hash = h; },
+  isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
+  /* Compara lo dicho (o dictado) con la frase modelo y lo muestra en el panel de repetición */
+  shadowScore(x, alts) {
+    const msg = $('#sh-msg'); if (!msg) return;
+    const best = Math.max(...alts.map(a => Math.max(similarity(a, kanaOf(x)), similarity(a, plainJP(x)))));
+    msg.className = 'sm ' + (best > 0.8 ? 'good' : best > 0.5 ? '' : 'bad');
+    msg.textContent = `He entendido: «${alts[0]}» · parecido ${Math.round(best * 100)} % ${best > 0.8 ? '✓ ¡Muy bien!' : best > 0.5 ? '· casi, otra vez' : '· inténtalo de nuevo'}`;
+  },
   checkBadges() {
     const d = S.d, got = d.badges, give = (id) => { if (!got[id]) { got[id] = today(); const b = BADGES.find(x => x[0] === id); UI.toast(`🏅 Insignia: <b>${b[2]}</b>`, 4000); S.addXP(25, 'insignia'); } };
     const st = S.bestStreak(); const exTot = Object.values(d.days).reduce((a, x) => a + x.ex, 0);
@@ -674,9 +682,13 @@ const A = {
     p.innerHTML = `<div class="sh-head"><b>🎤 Repite en voz alta</b><button class="icon-btn" data-a="shadowClose" aria-label="Cerrar">✕</button></div>
       <div class="sh-jp jp">${rubyHTML(x)}</div>
       <p class="muted sm" id="sh-msg">Escucha el modelo y luego pulsa «Grabar» y repite la frase.</p>
-      <div class="row-btns"><button class="btn ghost" data-a="shadowPlay">🔊 Escuchar</button><button class="btn primary" data-a="shadowRec" id="sh-rec">🎙 Grabar</button></div>`;
-    p.classList.add('open'); TTS.speak(x);
+      <div class="row-btns"><button class="btn ghost" data-a="shadowPlay">🔊 Escuchar</button><button class="btn primary" data-a="shadowRec" id="sh-rec">🎙 Grabar</button></div>
+      <div class="sh-dict"><input id="sh-in" class="type-in" lang="ja" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…o toca aquí y dicta con el 🎤 del teclado"><button class="btn" data-a="shadowCheck">Comprobar</button></div>`;
+    p.classList.add('open');
+    /* En iPad, si la voz suena justo antes de grabar, el micrófono puede captar silencio: allí solo suena al pulsar «Escuchar» */
+    if (!UI.isIOS()) TTS.speak(x);
   },
+  shadowCheck: () => { const p = $('#shadow'), v = ($('#sh-in') || {}).value || ''; if (!p) return; if (!v.trim()) { const m = $('#sh-msg'); m.className = 'sm bad'; m.textContent = 'Escribe o dicta la frase en el cuadro.'; return; } UI.shadowScore(p.dataset.x, [v.trim()]); },
   shadowPlay: () => { const p = $('#shadow'); if (p) TTS.speak(p.dataset.x); },
   shadowClose: () => { const p = $('#shadow'); if (p) { p.classList.remove('open'); try { UI._rec && UI._rec.abort(); } catch (e) { } } },
   shadowRec: () => {
@@ -685,9 +697,7 @@ const A = {
     UI._rec = TTS.listen((alts, err) => {
       btn.disabled = false; btn.textContent = '🎙 Grabar otra vez'; UI._rec = null;
       if (!alts) { msg.className = 'sm bad'; msg.textContent = TTS.listenError(err); return; }
-      const best = Math.max(...alts.map(a => Math.max(similarity(a, kanaOf(x)), similarity(a, plainJP(x)))));
-      msg.className = 'sm ' + (best > 0.8 ? 'good' : best > 0.5 ? '' : 'bad');
-      msg.textContent = `He entendido: «${alts[0]}» · parecido ${Math.round(best * 100)} % ${best > 0.8 ? '✓ ¡Muy bien!' : best > 0.5 ? '· casi, otra vez' : '· inténtalo de nuevo'}`;
+      UI.shadowScore(x, alts);
     });
   },
   kanaDetail: k => Views.kanaDetail(k), closeModal: () => { $('#modal').classList.remove('open'); $('#modal').innerHTML = ''; if (location.hash.startsWith('#/kana')) UI.route(); },
