@@ -221,18 +221,9 @@ const S = window.S = {
     this.d.xp += n; this.day().xp += n; this.save();
     if (window.UI) UI.toastXP(n, why);
   },
-  streak() {
-    let n = 0, d = today();
-    if (!(this.d.days[d] && this.d.days[d].xp > 0)) d = addDays(d, -1);
-    while (this.d.days[d] && this.d.days[d].xp > 0) { n++; d = addDays(d, -1); }
-    return n;
-  },
-  bestStreak() {
-    const ds = Object.keys(this.d.days).filter(k => this.d.days[k].xp > 0).sort();
-    let best = 0, run = 0, prev = null;
-    ds.forEach(d => { run = prev && dayDiff(prev, d) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = d; });
-    return best;
-  },
+  /* Días en que se ha abierto la app y días con estudio (XP); no tienen que ser seguidos */
+  usedDays(prefix = '') { return Object.keys(this.d.days).filter(k => k.startsWith(prefix)).length; },
+  studyDays() { return Object.values(this.d.days).filter(x => x.xp > 0).length; },
   /* Registro de una respuesta a un ejercicio */
   answer(ok, meta = {}) {
     const day = this.day(); day.ex++; if (ok) { day.ok++; day.streakOk++; day.maxRun = Math.max(day.maxRun, day.streakOk); } else day.streakOk = 0;

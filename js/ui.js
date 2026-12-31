@@ -13,9 +13,9 @@ const BADGES = [
   ['primer-paso', '一', 'Primer paso', 'Completa tu primera lección'],
   ['hiragana', 'あ', 'Hiragana', 'Supera la prueba completa de hiragana con 90 o más'],
   ['katakana', 'ア', 'Katakana', 'Supera la prueba completa de katakana con 90 o más'],
-  ['racha-3', '三', 'Constancia', 'Estudia 3 días seguidos'],
-  ['racha-7', '七', 'Una semana', 'Estudia 7 días seguidos'],
-  ['racha-30', '月', 'Un mes', 'Estudia 30 días seguidos'],
+  ['racha-3', '三', 'Constancia', 'Estudia 3 días, aunque no sean seguidos'],
+  ['racha-7', '七', 'Siete días', 'Estudia 7 días, aunque no sean seguidos'],
+  ['racha-30', '月', 'Treinta días', 'Estudia 30 días, aunque no sean seguidos'],
   ['perfecta', '満', 'Lección perfecta', 'Saca 100 en la evaluación de una lección'],
   ['unidad', '関', 'Unidad superada', 'Aprueba tu primer examen de unidad'],
   ['curso', '卒', 'Curso completado', 'Aprueba el examen final de un curso'],
@@ -54,8 +54,8 @@ const UI = window.UI = {
   sfx(ok) { try { const a = new (window.AudioContext || window.webkitAudioContext)(); const o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = ok ? 880 : 220; g.gain.setValueAtTime(0.05, a.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.25); o.start(); o.stop(a.currentTime + 0.26); } catch (e) { } },
   level(xp = S.d.xp) { const lv = Math.floor(Math.sqrt(xp / 40)) + 1; const cur = 40 * (lv - 1) ** 2, nxt = 40 * lv ** 2; const nm = [...LEVEL_NAMES].reverse().find(x => lv >= x[0]); return { lv, pct: (xp - cur) / (nxt - cur) * 100, nxt, jp: nm[1], es: nm[2] }; },
   updateChips() {
-    const l = UI.level(); const st = S.streak();
-    $('#chips').innerHTML = `<span class="chip-s" title="Racha de días">🔥 ${st}</span><span class="chip-s" title="Nivel">${l.jp} ${l.lv}</span><span class="chip-s" title="Experiencia">${S.d.xp} XP</span>`;
+    const l = UI.level();
+    $('#chips').innerHTML = `<span class="chip-s" title="Nivel">${l.jp} ${l.lv}</span><span class="chip-s" title="Experiencia">${S.d.xp} XP</span>`;
   },
   applyTheme() { const t = S.d.set.theme; const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; },
   nav() {
@@ -107,6 +107,7 @@ const UI = window.UI = {
     if (UI.sessionActive && !UI._leaving) { UI.sessionActive = null; }
     if ($("#shadow")) A.shadowClose();
     const h = location.hash.replace(/^#\/?/, '') || 'inicio'; const [p, a, b] = h.split('/').map(decodeURIComponent);
+    S.day(); // deja anotado que hoy se ha usado la app (calendario)
     UI.nav(); UI.updateChips(); $('#sidebar').classList.remove('open'); window.scrollTo(0, 0);
     const V = Views;
     const map = { inicio: V.home, curso: () => a ? V.course(a) : V.courses(), leccion: () => V.lesson(a), practicar: () => V.lessonPractice(a), evaluar: () => V.lessonEval(a), examen: () => V.exam(a, b), examenes: V.exams, escritura: V.writing, kana: () => V.kana(a || 'hira', b), kanji: () => b ? V.kanjiDetail(b) : V.kanjiCourse(a || 'c1'), vocabulario: V.vocab, mazo: () => V.deck(a), tarjetas: () => V.cards(a), gramatica: V.grammar, punto: () => V.point(a), particulas: V.particles, practica: V.practice, ejercicio: () => V.freePractice(a, b), pronunciacion: V.pron, repaso: () => a ? V.reviewRun(a) : V.review(), logros: V.badges, temario: V.syllabus, ajustes: V.settings };
@@ -129,7 +130,7 @@ const UI = window.UI = {
   },
   checkBadges() {
     const d = S.d, got = d.badges, give = (id) => { if (!got[id]) { got[id] = today(); const b = BADGES.find(x => x[0] === id); UI.toast(`🏅 Insignia: <b>${b[2]}</b>`, 4000); S.addXP(25, 'insignia'); } };
-    const st = S.bestStreak(); const exTot = Object.values(d.days).reduce((a, x) => a + x.ex, 0);
+    const st = S.studyDays(); const exTot = Object.values(d.days).reduce((a, x) => a + x.ex, 0);
     if (Object.values(d.lessons).some(x => x.done)) give('primer-paso');
     if ((d.kana.hiraBest || 0) >= 90) give('hiragana'); if ((d.kana.kataBest || 0) >= 90) give('katakana');
     if (st >= 3) give('racha-3'); if (st >= 7) give('racha-7'); if (st >= 30) give('racha-30');
@@ -155,6 +156,26 @@ const UI = window.UI = {
 /* ======================= Componentes ======================= */
 const C = {
   ring(p, label, sub, cls = '') { return `<div class="ring ${cls}" style="--p:${Math.max(0, Math.min(100, p))}"><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`; },
+  /* Calendario de uso: un mes cada vez; al tocar un día se ve lo que se hizo */
+  calendar() { UI._cal = { ym: today().slice(0, 7), sel: today() }; return `<section class="card" id="cal">${C.calBody()}</section>`; },
+  calBody() {
+    const { ym, sel } = UI._cal, now = today(), days = S.d.days, [y, m] = ym.split('-').map(Number);
+    const first = [now, ...Object.keys(days)].sort()[0].slice(0, 7);
+    const pad = (new Date(y, m - 1, 1).getDay() + 6) % 7, len = new Date(y, m, 0).getDate(), long = d => new Date(d + 'T12:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    const title = new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }), n = S.usedDays(ym);
+    const lvl = x => !x ? 0 : x.xp <= 0 ? 1 : x.xp < S.d.set.goal ? 2 : 3, tx = ['sin uso', 'app abierta', 'con estudio', 'objetivo diario cumplido'];
+    let cells = '<span></span>'.repeat(pad);
+    for (let i = 1; i <= len; i++) {
+      const d = ym + '-' + String(i).padStart(2, '0'), l = lvl(days[d]);
+      cells += `<button class="cal-d l${l}${d === now ? ' now' : ''}${d === sel ? ' sel' : ''}" data-a="calDay" data-x="${d}" ${d > now ? 'disabled' : ''} aria-pressed="${d === sel}" aria-label="${long(d)}: ${tx[l]}">${i}</button>`;
+    }
+    const x = days[sel];
+    const info = !x ? '<p class="muted">Ese día no usaste la app.</p>' : `<ul class="cal-info"><li><span>Tiempo de estudio</span><b>${fmtTime(x.sec || 0)}</b></li><li><span>Experiencia</span><b>${x.xp || 0} XP</b></li><li><span>Ejercicios</span><b>${x.ex || 0}${x.ex ? ` (${Math.round((x.ok || 0) / x.ex * 100)} % bien)` : ''}</b></li><li><span>Lecciones</span><b>${x.les || 0}</b></li><li><span>Tarjetas</span><b>${x.cards || 0}</b></li></ul>`;
+    return `<h3>Calendario de uso</h3><div class="cal-wrap"><div><div class="cal-h"><button class="icon-btn" data-a="calMove" data-x="-1" aria-label="Mes anterior" ${ym <= first ? 'disabled' : ''}>‹</button><b>${title}</b><button class="icon-btn" data-a="calMove" data-x="1" aria-label="Mes siguiente" ${ym >= now.slice(0, 7) ? 'disabled' : ''}>›</button></div>
+      <div class="cal-g">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(w => `<span class="cal-w">${w}</span>`).join('')}${cells}</div>
+      <p class="cal-k muted sm"><span><i class="l1"></i>App abierta</span><span><i class="l2"></i>Con estudio</span><span><i class="l3"></i>Objetivo diario cumplido</span></p></div>
+      <div aria-live="polite"><p>${n === 1 ? '1 día de uso' : n + ' días de uso'} en ${title.split(' ')[0]}</p><h4>${sel === now ? 'Hoy, ' : ''}${long(sel)}</h4>${info}</div></div>`;
+  },
   bar(p, cls = '') { return `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`; },
   audio(jp) { return `<span class="audio-btns"><button class="btn-audio sm" data-a="say" data-x="${esc(jp)}" title="Escuchar">🔊</button><button class="btn-audio sm" data-a="saySlow" data-x="${esc(jp)}" title="Escuchar lento">🐢</button>${TTS.canListen() ? `<button class="btn-audio sm" data-a="shadow" data-x="${esc(jp)}" title="Repite en voz alta y compara">🎤</button>` : ''}</span>`; },
   ex(e) {
@@ -192,7 +213,7 @@ const Widgets = {
 /* ======================= Vistas ======================= */
 const Views = {
   home() {
-    const pr = UI.progress(); const nx = UI.nextLesson(); const st = S.streak(); const lv = UI.level(); const day = S.day();
+    const pr = UI.progress(); const nx = UI.nextLesson(); const lv = UI.level(); const day = S.day();
     const goalP = day.xp / S.d.set.goal * 100; const ch = UI.challenge(); const wk = UI.week();
     const last = S.d.last && JP.lessons[S.d.last] ? JP.lessons[S.d.last] : null;
     const rq = G.reviewQueue(); const dueN = rq.dueV.length + rq.dueK.length + rq.dueH.length;
@@ -206,7 +227,7 @@ const Views = {
       <section class="stats">
         <div class="stat"><div class="stat-v">${pr.pct}%</div><div class="stat-l">Progreso general</div>${C.bar(pr.pct)}</div>
         <div class="stat"><div class="stat-v">${pr.syl}%</div><div class="stat-l">Temario completado (${pr.sylDone}/${JP.syl.length} apartados)</div>${C.bar(pr.syl, 'alt')}</div>
-        <div class="stat"><div class="stat-v">🔥 ${st}</div><div class="stat-l">Racha de días · récord ${S.bestStreak()}</div></div>
+        <div class="stat"><div class="stat-v">${S.usedDays()}</div><div class="stat-l">Días de uso · ${S.usedDays(today().slice(0, 7))} este mes</div></div>
         <div class="stat"><div class="stat-v">${fmtTime(S.d.time)}</div><div class="stat-l">Tiempo total de estudio · hoy ${fmtTime(day.sec)}</div></div>
         <div class="stat"><div class="stat-v">${pr.done}<small>/${pr.total}</small></div><div class="stat-l">Lecciones completadas · ${pr.total - pr.done} pendientes</div></div>
         <div class="stat"><div class="stat-v">${pr.upass}<small>/${pr.utotal}</small></div><div class="stat-l">Unidades superadas · ${pendU} pendientes</div></div>
@@ -220,6 +241,7 @@ const Views = {
           <div class="row-btns"><a class="btn" href="#/repaso/5">5 min</a><a class="btn" href="#/repaso/10">10 min</a><a class="btn" href="#/repaso/15">15 min</a></div>
           <h3>Conceptos que más fallas</h3>${weak.length ? `<ul class="weak">${weak.map(id => { const s = S.d.pts[id]; return `<li><a href="#/punto/${id}">${richText(JP.points[id].t).replace(/<\/?p>/g, '')}</a> <span class="muted">${s.ko} fallos / ${s.ok + s.ko}</span></li>`; }).join('')}</ul>` : '<p class="muted">Aún no hay datos. Cuando falles ejercicios, aparecerán aquí.</p>'}</div>
       </section>
+      ${C.calendar()}
       <section class="card"><h3>Mapa del curso</h3><div class="course-strip">${JP.courses.map(c => { const ls = c.units.flatMap(u => u.lessons); const d = ls.filter(l => UI.lessonDone(l.id)).length; return `<a class="cs-item ${UI.unitUnlocked(c.units[0].id) ? '' : 'locked'}" href="#/curso/${c.id}"><b>${esc(c.short)}</b><span>${esc(c.level)}</span>${C.bar(d / ls.length * 100)}<small>${d}/${ls.length}</small></a>`; }).join('')}</div></section>
     </div>`);
   },
@@ -564,11 +586,10 @@ const Views = {
 
   /* ---------------- Logros ---------------- */
   badges() {
-    const lv = UI.level(); const days = Object.keys(S.d.days).sort().slice(-28);
-    const last28 = []; for (let i = 27; i >= 0; i--) { const d = addDays(today(), -i); last28.push([d, S.d.days[d] ? S.d.days[d].xp : 0]); }
+    const lv = UI.level();
     UI.main(`<div class="page fade-in"><h1>Logros</h1>
       <div class="card level-card"><div class="lv-jp">${lv.jp}</div><div><h2>Nivel ${lv.lv} · ${lv.es}</h2><p>${S.d.xp} XP · siguiente nivel a ${lv.nxt} XP</p>${C.bar(lv.pct, 'gold')}</div></div>
-      <div class="card"><h3>Actividad (últimos 28 días)</h3><div class="heat">${last28.map(([d, x]) => `<span title="${d}: ${x} XP" class="h${x === 0 ? 0 : x < S.d.set.goal / 2 ? 1 : x < S.d.set.goal ? 2 : 3}"></span>`).join('')}</div><p class="muted">Racha actual ${S.streak()} · mejor racha ${S.bestStreak()}</p></div>
+      ${C.calendar()}
       <div class="badge-grid">${BADGES.map(([id, ic, t, d]) => `<div class="bdg ${S.d.badges[id] ? 'got' : ''}"><div class="bdg-ic">${ic}</div><h4>${t}</h4><p>${d}</p>${S.d.badges[id] ? `<small>${S.d.badges[id]}</small>` : ''}</div>`).join('')}</div>
       <div class="card"><h3>Cómo se gana experiencia</h3><ul><li>Acierto en práctica: +2 XP</li><li>Leer la teoría: +10 · completar la práctica: +15 · superar la evaluación: +30 (+20 si sacas 100)</li><li>Examen de unidad superado: +100 · examen final de curso: +300</li><li>Sesión de repaso: +20 · mazo de tarjetas: +10 · insignia: +25</li></ul></div></div>`);
   },
@@ -703,6 +724,8 @@ const A = {
     if (ios) { inp.focus(); UI.shadowFit(); } else TTS.speak(x);
   },
   shadowCheck: () => { const p = $('#shadow'), v = ($('#sh-in') || {}).value || ''; if (!p) return; if (!v.trim()) { const m = $('#sh-msg'); m.className = 'sm bad'; m.textContent = 'Escribe o dicta la frase en el cuadro.'; return; } UI.shadowScore(p.dataset.x, [v.trim()]); },
+  calDay: d => { UI._cal.sel = d; $('#cal').innerHTML = C.calBody(); const b = $('#cal .sel'); if (b) b.focus(); },
+  calMove: n => { const [y, m] = UI._cal.ym.split('-').map(Number); UI._cal.ym = today(new Date(y, m - 1 + +n, 1, 12)).slice(0, 7); $('#cal').innerHTML = C.calBody(); const b = $(`#cal [data-a="calMove"][data-x="${n}"]`); if (b && !b.disabled) b.focus(); },
   shadowPlay: () => { const p = $('#shadow'); if (p) TTS.speak(p.dataset.x); },
   shadowClose: () => { const p = $('#shadow'); if (p) { clearTimeout(UI._shT); const i = $('#sh-in'); if (i) i.blur(); p.classList.remove('open'); try { UI._rec && UI._rec.abort(); } catch (e) { } } },
   shadowRec: () => {
